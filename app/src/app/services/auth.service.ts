@@ -61,6 +61,7 @@ export interface UserCreationResult {
 }
 
 export interface UserIdentityAvailabilityResult {
+  phoneAvailable?: boolean | null;
   username: string;
   email: string;
   usernameAvailable: boolean;
@@ -491,16 +492,16 @@ export class AuthService {
     };
   }
 
-  checkUserIdentityAvailability(username: string, email = '', excludeUserId?: number): Observable<UserIdentityAvailabilityResult> {
-    return from(this.doCheckUserIdentityAvailability(username, email, excludeUserId));
+  checkUserIdentityAvailability(username: string, email = '', excludeUserId?: number, phone = ''): Observable<UserIdentityAvailabilityResult> {
+    return from(this.doCheckUserIdentityAvailability(username, email, excludeUserId, phone));
   }
 
-  private async doCheckUserIdentityAvailability(username: string, email = '', excludeUserId?: number): Promise<UserIdentityAvailabilityResult> {
+  private async doCheckUserIdentityAvailability(username: string, email = '', excludeUserId?: number, phone = ''): Promise<UserIdentityAvailabilityResult> {
     const normalizedUsername = this.normalizeUsername(username);
     const normalizedEmail = this.normalizeEmail(email);
 
-    if (this.usesManagedPhoneIdentity) {
-      return this.checkUserIdentityAvailabilityViaAdminApi(normalizedUsername, normalizedEmail, excludeUserId);
+    if (phone || this.usesManagedPhoneIdentity) {
+      return this.checkUserIdentityAvailabilityViaAdminApi(normalizedUsername, normalizedEmail, excludeUserId, phone);
     }
 
     const [usernameResult, emailResult] = await Promise.all([
@@ -524,7 +525,7 @@ export class AuthService {
     };
   }
 
-  private async checkUserIdentityAvailabilityViaAdminApi(username: string, email: string, excludeUserId?: number): Promise<UserIdentityAvailabilityResult> {
+  private async checkUserIdentityAvailabilityViaAdminApi(username: string, email: string, excludeUserId?: number, phone = ''): Promise<UserIdentityAvailabilityResult> {
     const adminApiUrl = this.getNormalizedAdminApiUrl();
     const shopId = this.requireActiveShopId();
 
@@ -539,7 +540,7 @@ export class AuthService {
         'Content-Type': 'application/json',
         Authorization: authHeader
       },
-      body: JSON.stringify({ username, email, shopId, excludeUserId })
+      body: JSON.stringify({ username, email, shopId, excludeUserId, phone })
     });
 
     const payload = await response.json().catch(() => ({}));
@@ -552,6 +553,7 @@ export class AuthService {
       email: this.normalizeEmail(payload?.email || email),
       usernameAvailable: !!payload?.usernameAvailable,
       emailAvailable: email ? !!payload?.emailAvailable : true,
+      phoneAvailable: typeof payload?.phoneAvailable === 'boolean' ? payload.phoneAvailable : null,
       suggestedUsername: payload?.suggestedUsername || null
     };
   }

@@ -14,6 +14,17 @@ function compact(sql) {
   return sql.replace(/\s+/g, ' ').trim();
 }
 
+test('Add User checks optional phone availability inline and again before creation', () => {
+  const server = read('server/index.js');
+  const page = read('app/src/app/pages/users/users.component.ts');
+  const auth = read('app/src/app/services/auth.service.ts');
+  assert.match(server, /\.in\('phone', phoneVariants\)/);
+  assert.match(server, /phoneAvailable: normalizedPhone \? !phoneResult\.data : null/);
+  assert.match(auth, /JSON\.stringify\(\{ username, email, shopId, excludeUserId, phone \}\)/);
+  assert.match(page, /\(ngModelChange\)="onPhoneAvailabilityChange\(\)"/);
+  assert.match(page, /normalizedPhone && result\.phoneAvailable === false/);
+});
+
 test('Add User rejects conflicts without attaching an existing account', () => {
   const server = read('server/index.js');
   const auth = read('app/src/app/services/auth.service.ts');

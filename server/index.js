@@ -832,7 +832,7 @@ app.post('/admin/create-user', requireAdminAuth, async (req, res) => {
 
 app.post('/admin/user-availability', requireAdminAuth, async (req, res) => {
   try {
-    const { username = '', email = '', shopId, excludeUserId } = req.body || {};
+    const { username = '', email = '', phone = '', shopId, excludeUserId } = req.body || {};
     const adminAccess = await ensureAdminAccessForShop(req, shopId);
     if (!adminAccess.ok) {
       return res.status(adminAccess.status).json(adminAccess.body);
@@ -840,17 +840,27 @@ app.post('/admin/user-availability', requireAdminAuth, async (req, res) => {
 
     const normalizedUsername = normalizeUsername(username);
     const normalizedEmail = String(email || '').trim().toLowerCase();
+    const normalizedPhone = normalizePhoneNumber(phone);
     const excludedId = Number(excludeUserId || 0) || null;
 
-    const [usernameResult, emailResult, suggestedUsername] = await Promise.all([
+    const phoneDigits = normalizedPhone.replace(/^\+/, '');
+    const phoneVariants = [normalizedPhone, phoneDigits];
+    if (/^233\d{9}$/.test(phoneDigits)) phoneVariants.push(`0${phoneDigits.slice(3)}`);
+    const [usernameResult, emailResult, phoneResult, suggestedUsername] = await Promise.all([
       normalizedUsername
         ? supa.from('app_users').select('id').eq('username', normalizedUsername).limit(1).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
       normalizedEmail
         ? supa.from('app_users').select('id').eq('email', normalizedEmail).limit(1).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
+      normalizedPhone
+        ? supa.from('app_users').select('id').in('phone', phoneVariants).limit(1).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
       getSuggestedUsername(normalizedUsername, excludedId)
     ]);
+    if (usernameResult.error || emailResult.error || phoneResult.error) {
+      return res.status(503).json({ error: 'Could not check account availability. Try again.' });
+    }
 
     const usernameAvailable = !usernameResult.data || usernameResult.data.id === excludedId;
     const emailAvailable = !normalizedEmail || !emailResult.data || emailResult.data.id === excludedId;
@@ -860,6 +870,7 @@ app.post('/admin/user-availability', requireAdminAuth, async (req, res) => {
       email: normalizedEmail,
       usernameAvailable,
       emailAvailable,
+      phoneAvailable: normalizedPhone ? !phoneResult.data : null,
       suggestedUsername: usernameAvailable ? normalizedUsername : suggestedUsername
     });
   } catch (err) {

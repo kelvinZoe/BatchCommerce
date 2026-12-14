@@ -324,8 +324,18 @@ import { User, Role } from '../../models';
               </div>
               <div class="u-form-group">
                 <label class="u-label">Phone</label>
-                <input class="u-input" type="tel" [(ngModel)]="formData.phone" placeholder="0241234567 or +233241234567" />
+                <input class="u-input" type="tel" [(ngModel)]="formData.phone"
+                       (ngModelChange)="onPhoneAvailabilityChange()" placeholder="0241234567 or +233241234567" />
                 <span class="u-field-hint">Optional. Used for contact and delivery coordination.</span>
+                <span class="u-field-status u-field-status-checking" role="status" *ngIf="phoneAvailabilityState === 'checking'">
+                  Checking phone number…
+                </span>
+                <span class="u-field-status u-field-status-success" role="status" *ngIf="phoneAvailabilityState === 'available'">
+                  <span class="material-icons">check_circle</span> Phone number is available.
+                </span>
+                <span class="u-field-status u-field-status-error" role="status" *ngIf="phoneAvailabilityState === 'taken'">
+                  <span class="material-icons">error_outline</span> Phone number already in use. Leave it blank or use a different number.
+                </span>
               </div>
             </div>
             <section *ngIf="canResetStaffPassword" class="u-access-note">
@@ -856,6 +866,7 @@ export class UsersComponent implements OnInit {
   resendingUserId: number | null = null;
   usernameAvailabilityState: 'idle' | 'checking' | 'available' | 'taken' = 'idle';
   emailAvailabilityState: 'idle' | 'checking' | 'available' | 'taken' = 'idle';
+  phoneAvailabilityState: 'idle' | 'checking' | 'available' | 'taken' = 'idle';
   usernameAvailabilityMessage = '';
   emailAvailabilityMessage = '';
   suggestedUsername = '';
@@ -1025,6 +1036,7 @@ export class UsersComponent implements OnInit {
     }
     this.usernameAvailabilityState = 'idle';
     this.emailAvailabilityState = 'idle';
+    this.phoneAvailabilityState = 'idle';
     this.usernameAvailabilityMessage = '';
     this.emailAvailabilityMessage = '';
     this.suggestedUsername = '';
@@ -1060,6 +1072,10 @@ export class UsersComponent implements OnInit {
     this.queueAvailabilityCheck();
   }
 
+  onPhoneAvailabilityChange() {
+    if (!this.editingUser) this.queueAvailabilityCheck();
+  }
+
   private queueAvailabilityCheck() {
     if (this.availabilityTimer) {
       clearTimeout(this.availabilityTimer);
@@ -1067,11 +1083,14 @@ export class UsersComponent implements OnInit {
 
     const username = this.authService.normalizeUsername(this.formData.username || '');
     const email = this.authService.normalizeEmail(this.formData.email || '');
+    const normalizedPhone = this.authService.normalizePhoneNumber(this.formData.phone || '');
+    const phone = !this.editingUser && this.authService.isValidPhoneNumber(normalizedPhone) ? normalizedPhone : '';
+    this.phoneAvailabilityState = phone ? 'checking' : 'idle';
 
     this.formData.username = username;
     this.formData.email = email;
 
-    if (!username && !email) {
+    if (!username && !email && !phone) {
       this.resetAvailabilityState();
       return;
     }
@@ -1087,12 +1106,13 @@ export class UsersComponent implements OnInit {
 
     const requestId = ++this.availabilityRequestId;
     this.availabilityTimer = setTimeout(() => {
-      this.authService.checkUserIdentityAvailability(username, this.editingUser ? '' : email, this.editingUser?.id).subscribe({
+      this.authService.checkUserIdentityAvailability(username, this.editingUser ? '' : email, this.editingUser?.id, phone).subscribe({
         next: (result) => this.applyAvailabilityResult(result, requestId),
         error: () => {
           if (requestId !== this.availabilityRequestId) return;
           this.usernameAvailabilityState = username ? 'idle' : this.usernameAvailabilityState;
           this.emailAvailabilityState = email && !this.editingUser ? 'idle' : this.emailAvailabilityState;
+          this.phoneAvailabilityState = 'idle';
         }
       });
     }, 300);
@@ -1102,6 +1122,7 @@ export class UsersComponent implements OnInit {
     if (requestId !== this.availabilityRequestId) return;
 
     this.suggestedUsername = result.suggestedUsername || '';
+    this.phoneAvailabilityState = result.phoneAvailable == null ? 'idle' : result.phoneAvailable ? 'available' : 'taken';
 
     if (result.username) {
       if (!this.usernameEditedManually && result.suggestedUsername && !result.usernameAvailable) {
@@ -1226,13 +1247,15 @@ export class UsersComponent implements OnInit {
     this.formData.email = normalizedEmail;
     this.formData.phone = normalizedPhone;
 
-    if (this.usernameAvailabilityState === 'checking' || (!this.editingUser && this.emailAvailabilityState === 'checking')) {
-      this.errorMessage = 'Wait for the username and email checks to finish.';
+    if (this.usernameAvailabilityState === 'checking' ||
+        (!this.editingUser && (this.emailAvailabilityState === 'checking' || this.phoneAvailabilityState === 'checking'))) {
+      this.errorMessage = 'Wait for the account availability checks to finish.';
       return;
     }
 
     this.saving = true;
-    this.authService.checkUserIdentityAvailability(this.formData.username, this.editingUser ? '' : normalizedEmail, this.editingUser?.id).subscribe({
+    this.authService.checkUserIdentityAvailability(this.formData.username, this.editingUser ? '' : normalizedEmail,
+      this.editingUser?.id, this.editingUser ? '' : normalizedPhone).subscribe({
       next: (result) => {
         this.applyAvailabilityResult(result, ++this.availabilityRequestId);
         if (!result.usernameAvailable) {
@@ -1246,6 +1269,12 @@ export class UsersComponent implements OnInit {
         if (!this.editingUser && !result.emailAvailable) {
           this.saving = false;
           this.errorMessage = 'This email is already registered.';
+          return;
+        }
+
+        if (!this.editingUser && normalizedPhone && result.phoneAvailable === false) {
+          this.saving = false;
+          this.errorMessage = 'This phone number is already in use. Leave Phone blank or use a different number.';
           return;
         }
 
