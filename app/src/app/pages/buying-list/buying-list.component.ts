@@ -40,7 +40,7 @@ import { BatchProduct, BuyingListItem, BuyingStatus, OrderBatch, Product } from 
           <button class="bl-btn bl-btn-primary"
                   *ngIf="activeTab === 'items' && selectedBatch && authService.canPerformBuyingListOperation('canAddItemToBuyingList')"
                   (click)="openModal()">
-            <span class="material-icons">add</span> Add Item
+            <span class="material-icons">add</span> Add for Stock
           </button>
         </div>
       </div>
@@ -188,7 +188,7 @@ import { BatchProduct, BuyingListItem, BuyingStatus, OrderBatch, Product } from 
       <div class="bl-modal-overlay" *ngIf="showModal" (click)="closeModal()">
         <div class="bl-modal" (click)="$event.stopPropagation()">
           <div class="bl-modal-header">
-            <h3 class="bl-modal-title">{{ editingItem ? 'Edit Item' : 'Add Item' }}</h3>
+            <h3 class="bl-modal-title">{{ editingItem ? 'Edit Item' : 'Add for Stock' }}</h3>
             <button class="bl-modal-close" (click)="closeModal()"><span class="material-icons">close</span></button>
           </div>
           <div class="bl-modal-body">
@@ -198,27 +198,34 @@ import { BatchProduct, BuyingListItem, BuyingStatus, OrderBatch, Product } from 
             </div>
             <div class="bl-form-group">
               <label class="bl-label">Product *</label>
-              <select class="bl-input" [(ngModel)]="formData.batchProductId" (ngModelChange)="onBatchProductChange($event)">
+              <select *ngIf="editingItem; else stockProductPicker" class="bl-input" [(ngModel)]="formData.batchProductId" (ngModelChange)="onBatchProductChange($event)">
                 <option [ngValue]="null" disabled>Select product</option>
                 <option *ngFor="let bp of batchProducts" [ngValue]="bp.id">{{ bp.productName || 'Product' }}</option>
               </select>
+              <ng-template #stockProductPicker>
+                <select class="bl-input" [(ngModel)]="formData.productId" aria-label="Product">
+                  <option [ngValue]="undefined" disabled>Select product</option>
+                  <option *ngFor="let product of products" [ngValue]="product.id">{{ product.name }}</option>
+                </select>
+              </ng-template>
             </div>
             <div class="bl-form-row">
               <div class="bl-form-group">
-                <label class="bl-label">Requested Qty *</label>
+                <label class="bl-label">{{ editingItem ? 'Requested Qty' : 'Units for Shop Stock' }} *</label>
                 <input class="bl-input" type="number" [(ngModel)]="formData.requestedQuantity" min="1" />
               </div>
-              <div class="bl-form-group">
+              <div class="bl-form-group" *ngIf="editingItem">
                 <label class="bl-label">Qty Ordered</label>
                 <input class="bl-input" type="number" [(ngModel)]="formData.orderedQuantity" min="0" />
               </div>
             </div>
+            <p class="bl-detail-note" *ngIf="!editingItem">Adds units to buy for the shop. Customer orders stay unchanged.</p>
           </div>
           <div class="bl-modal-footer">
             <button class="bl-btn bl-btn-ghost" (click)="closeModal()">Cancel</button>
             <button class="bl-btn bl-btn-primary" (click)="saveItem()" [disabled]="saving">
               <span class="bl-spinner" *ngIf="saving"></span>
-              {{ saving ? 'Saving…' : (editingItem ? 'Update' : 'Add') + ' Item' }}
+              {{ saving ? 'Saving…' : editingItem ? 'Update Item' : 'Add for Stock' }}
             </button>
           </div>
         </div>
@@ -608,6 +615,8 @@ export class BuyingListComponent implements OnInit, OnDestroy {
   get itemTableRows() {
     return this.items.map((item, index) => ({
       ...item,
+      customerRequestDisplay: item.stockRequestedQuantity ? item.requestedQuantity - item.stockRequestedQuantity : '—',
+      stockRequestDisplay: item.stockRequestedQuantity || '—',
       rowClass: this.reversingArrivalIds.has(item.id || 0) ? 'row-reversing' : '',
       displayIndex: this.itemRangeStart + index,
       inStockDisplay: this.getStockForItem(item),
@@ -777,7 +786,9 @@ export class BuyingListComponent implements OnInit, OnDestroy {
     const columns: TableColumn[] = [
       { key: 'displayIndex', label: '#', type: 'string' },
       { key: 'productName', label: 'Product Name', type: 'string', searchable: true },
-      { key: 'requestedQuantity', label: 'Requested', type: 'string' },
+      { key: 'customerRequestDisplay', label: 'For Customers', type: 'string' },
+      { key: 'stockRequestDisplay', label: 'For Stock', type: 'string' },
+      { key: 'requestedQuantity', label: 'Total to Buy', type: 'string' },
       { key: 'inStockDisplay', label: 'In Stock', type: 'string' },
       {
         key: 'orderedQuantityDraft',
@@ -1048,12 +1059,9 @@ export class BuyingListComponent implements OnInit, OnDestroy {
         this.syncFormBatchProduct(this.formData.batchProductId);
       }
     } else {
-      const first = this.batchProducts[0];
       this.formData = {
         batchId: this.selectedBatch.id,
-        batchProductId: first?.id,
-        productId: first?.productId,
-        productName: first?.productName || '',
+        productName: '',
         requestedQuantity: 1,
         orderedQuantity: 0,
         status: 'pending',
@@ -1418,24 +1426,11 @@ export class BuyingListComponent implements OnInit, OnDestroy {
   addOutOfStockProduct(product: Product) {
     if (!this.selectedBatch || !product.id) return;
     if (this.isAlreadyInList(product)) return;
-    const batchProduct = this.batchProducts.find(bp => bp.productId === product.id);
-    if (!batchProduct?.id) {
-      alert('Add this product to the batch before adding it to the buying list');
-      return;
-    }
+    if (!this.selectedBatch.id || !this.authService.canPerformBuyingListOperation('canAddItemToBuyingList')) return;
     const qty = Math.max(1, Number(this.outOfStockQty[product.id]) || 1);
-    const item: BuyingListItem = {
-      batchId: this.selectedBatch.id,
-      batchProductId: batchProduct.id,
-      productId: product.id,
-      productName: product.name,
-      requestedQuantity: qty,
-      orderedQuantity: qty,
-      status: 'ordered',
-      source: 'shop'
-    };
-    this.dbService.createBuyingListItem(item).subscribe(() => {
-      this.loadItems();
+    this.dbService.addBuyingListStock(this.selectedBatch.id, product.id, qty).subscribe({
+      next: () => this.loadItems(),
+      error: error => alert(error?.message || 'Could not add stock to the buying list.')
     });
   }
 
@@ -1483,12 +1478,12 @@ export class BuyingListComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (!this.formData.batchProductId || !this.formData.productId) {
+    if ((this.editingItem && !this.formData.batchProductId) || !this.formData.productId) {
       alert('Please select a product');
       return;
     }
 
-    if (!this.formData.requestedQuantity || this.formData.requestedQuantity < 1) {
+    if (!Number.isInteger(this.formData.requestedQuantity) || this.formData.requestedQuantity < 1) {
       alert('Please enter a valid quantity');
       return;
     }
@@ -1511,10 +1506,17 @@ export class BuyingListComponent implements OnInit, OnDestroy {
         this.loadItems();
       });
     } else {
-      this.dbService.createBuyingListItem(payload).subscribe(() => {
-        this.saving = false;
-        this.closeModal();
-        this.loadItems();
+      this.dbService.addBuyingListStock(this.selectedBatch.id, this.formData.productId, payload.requestedQuantity).subscribe({
+        next: () => {
+          this.saving = false;
+          this.closeModal();
+          this.loadItems();
+          this.loadBatchProducts();
+        },
+        error: error => {
+          this.saving = false;
+          alert(error?.message || 'Could not add stock to the buying list.');
+        }
       });
     }
   }

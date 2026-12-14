@@ -195,6 +195,7 @@ export interface DeliveryLine {
 }
 
 export interface BuyingListItem {
+  stockRequestedQuantity?: number;
   id?: number;
   batchId?: number;
   batchProductId?: number;
@@ -216,6 +217,7 @@ export interface BuyingListItem {
 }
 
 export interface ArrivalItem {
+  customerRequestedQuantity?: number;
   id?: number;
   batchId?: number;
   batchProductId?: number;

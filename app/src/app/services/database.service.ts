@@ -669,7 +669,7 @@ export class DatabaseService extends SupabaseDataAccessService {
 
   private async getDeliveryStockAdjustments(deliveryId: number): Promise<Array<{ productId: number; quantity: number }>> {
     const { data: feeRows, error } = await this.scopeShopQuery(
-      this.sb.from('shipping_fees').select('product_id, quantity')
+      this.sb.from('shipping_fees').select('product_id, quantity, customer_stock_reserved')
     )
       .eq('delivery_id', deliveryId);
 
@@ -677,6 +677,7 @@ export class DatabaseService extends SupabaseDataAccessService {
 
     const quantityByProduct = new Map<number, number>();
     for (const row of feeRows as any[]) {
+      if (row.customer_stock_reserved) continue;
       const productId = Number(row.product_id || 0);
       const quantity = Number(row.quantity || 0);
       if (!productId || quantity <= 0) continue;
@@ -1436,6 +1437,7 @@ export class DatabaseService extends SupabaseDataAccessService {
       status: row.status || 'pending',
       movedToArrivals: row.moved_to_arrivals ?? row.movedToArrivals,
       source: row.source,
+      stockRequestedQuantity: Number(row.stock_requested_qty ?? 0),
       createdAt: row.created_at ?? row.createdAt,
       updatedAt: row.updated_at ?? row.updatedAt
     } as BuyingListItem;
@@ -1444,7 +1446,7 @@ export class DatabaseService extends SupabaseDataAccessService {
   getBuyingList(): Observable<BuyingListItem[]> {
     return from(
       this.scopeShopQuery(this.sb.from('buying_list')
-        .select('id, batch_id, batch_product_id, product_id, requested_qty, ordered_qty, status, moved_to_arrivals, created_at, updated_at, products(name), batches(name)')
+        .select('id, batch_id, batch_product_id, product_id, requested_qty, stock_requested_qty, source, ordered_qty, status, moved_to_arrivals, created_at, updated_at, products(name), batches(name)')
         .order('created_at', { ascending: false }))
     ).pipe(map(({ data }) => (data || []).map((r: any) => this.mapBuyingListRow(r))));
   }
@@ -1452,7 +1454,7 @@ export class DatabaseService extends SupabaseDataAccessService {
   getBuyingListByBatch(batchId: number): Observable<BuyingListItem[]> {
     return from(
       this.scopeShopQuery(this.sb.from('buying_list')
-        .select('id, batch_id, batch_product_id, product_id, requested_qty, ordered_qty, status, moved_to_arrivals, created_at, updated_at, products(name), batches(name)')
+        .select('id, batch_id, batch_product_id, product_id, requested_qty, stock_requested_qty, source, ordered_qty, status, moved_to_arrivals, created_at, updated_at, products(name), batches(name)')
         .eq('batch_id', batchId)
         .order('created_at', { ascending: false }))
     ).pipe(map(({ data }) => (data || []).map((r: any) => this.mapBuyingListRow(r))));
@@ -1473,7 +1475,7 @@ export class DatabaseService extends SupabaseDataAccessService {
 
       let dataQuery = this.scopeShopQuery(
         this.sb.from('buying_list')
-          .select('id, batch_id, batch_product_id, product_id, requested_qty, ordered_qty, status, moved_to_arrivals, created_at, updated_at, products(name), batches(name)')
+          .select('id, batch_id, batch_product_id, product_id, requested_qty, stock_requested_qty, source, ordered_qty, status, moved_to_arrivals, created_at, updated_at, products(name), batches(name)')
       )
         .eq('batch_id', batchId);
 
@@ -1587,6 +1589,17 @@ export class DatabaseService extends SupabaseDataAccessService {
 
   createBuyingListItem(item: BuyingListItem): Observable<number> {
     return from(this.doCreateOrUpdateBuyingListItem(item));
+  }
+
+  addBuyingListStock(batchId: number, productId: number, quantity: number): Observable<number> {
+    return from((async () => {
+      const { data, error } = await this.sb.rpc('add_buying_list_stock', {
+        p_shop_id: this.requireActiveShopId(), p_batch_id: batchId,
+        p_product_id: productId, p_quantity: quantity
+      });
+      if (error) throw error;
+      return Number(data);
+    })());
   }
 
   private async doCreateOrUpdateBuyingListItem(item: BuyingListItem): Promise<number> {
@@ -1714,7 +1727,7 @@ export class DatabaseService extends SupabaseDataAccessService {
     return from(
       this.scopeShopQuery(
         this.sb.from('arrival_items')
-          .select('id, batch_id, batch_product_id, product_id, requested_qty, received_qty, confirmed_qty, status, created_at, updated_at, products(name,stock), batches(name)')
+          .select('id, batch_id, batch_product_id, product_id, requested_qty, customer_requested_qty, received_qty, confirmed_qty, status, created_at, updated_at, products(name,stock), batches(name)')
       )
         .neq('status', 'sent_to_shipping')
         .order('created_at', { ascending: false })
@@ -1735,6 +1748,7 @@ export class DatabaseService extends SupabaseDataAccessService {
         sentToShipping: r.status === 'sent_to_shipping',
         requestedQuantity: requested,
         boughtQuantity: requested,
+        customerRequestedQuantity: r.customer_requested_qty == null ? undefined : Number(r.customer_requested_qty),
         createdAt: r.created_at,
         updatedAt: r.updated_at
       } as ArrivalItem;
@@ -1748,7 +1762,7 @@ export class DatabaseService extends SupabaseDataAccessService {
         return from(
           this.scopeShopQuery(
             this.sb.from('arrival_items')
-              .select('id, batch_id, batch_product_id, product_id, requested_qty, received_qty, confirmed_qty, status, created_at, updated_at, products(name,stock), batches(name)')
+              .select('id, batch_id, batch_product_id, product_id, requested_qty, customer_requested_qty, received_qty, confirmed_qty, status, created_at, updated_at, products(name,stock), batches(name)')
           )
             .eq('batch_id', batch.id)
             .neq('status', 'sent_to_shipping')
@@ -1770,6 +1784,7 @@ export class DatabaseService extends SupabaseDataAccessService {
             sentToShipping: r.status === 'sent_to_shipping',
             requestedQuantity: requested,
             boughtQuantity: requested,
+            customerRequestedQuantity: r.customer_requested_qty == null ? undefined : Number(r.customer_requested_qty),
             createdAt: r.created_at,
             updatedAt: r.updated_at
           } as ArrivalItem;
@@ -1908,7 +1923,7 @@ export class DatabaseService extends SupabaseDataAccessService {
       // No search term - use direct query
       let query = this.scopeShopQuery(
         this.sb.from('arrival_items')
-          .select('id, batch_id, batch_product_id, product_id, requested_qty, received_qty, confirmed_qty, status, created_at, updated_at, products(name,stock), batches(name)', { count: 'exact' })
+          .select('id, batch_id, batch_product_id, product_id, requested_qty, customer_requested_qty, received_qty, confirmed_qty, status, created_at, updated_at, products(name,stock), batches(name)', { count: 'exact' })
       )
         .eq('batch_id', batchId)
         .order('created_at', { ascending: false });
@@ -1940,6 +1955,7 @@ export class DatabaseService extends SupabaseDataAccessService {
               sentToShipping: r.status === 'sent_to_shipping',
               requestedQuantity: requested,
               boughtQuantity: requested,
+              customerRequestedQuantity: r.customer_requested_qty == null ? undefined : Number(r.customer_requested_qty),
               createdAt: r.created_at,
               updatedAt: r.updated_at
             } as ArrivalItem;
@@ -1964,7 +1980,7 @@ export class DatabaseService extends SupabaseDataAccessService {
 
       let query = this.scopeShopQuery(
         this.sb.from('arrival_items')
-          .select('id, batch_id, batch_product_id, product_id, requested_qty, received_qty, confirmed_qty, status, created_at, updated_at, products(name,stock), batches(name)', { count: 'exact' })
+          .select('id, batch_id, batch_product_id, product_id, requested_qty, customer_requested_qty, received_qty, confirmed_qty, status, created_at, updated_at, products(name,stock), batches(name)', { count: 'exact' })
       )
         .eq('batch_id', batchId)
         .in('product_id', matchingProductIds)
@@ -1998,6 +2014,7 @@ export class DatabaseService extends SupabaseDataAccessService {
             sentToShipping: r.status === 'sent_to_shipping',
             requestedQuantity: requested,
             boughtQuantity: requested,
+            customerRequestedQuantity: r.customer_requested_qty == null ? undefined : Number(r.customer_requested_qty),
             createdAt: r.created_at,
             updatedAt: r.updated_at
           } as ArrivalItem;
@@ -2493,7 +2510,7 @@ export class DatabaseService extends SupabaseDataAccessService {
 
     if (aiRows.length > 0) {
       const { error: aiInsertErr } = await this.sb.from('arrival_items')
-        .upsert(aiRows, { onConflict: 'batch_id,batch_product_id' });
+        .upsert(aiRows, { onConflict: 'batch_id,batch_product_id', ignoreDuplicates: true });
       if (aiInsertErr) return false;
     }
 
@@ -2523,7 +2540,7 @@ export class DatabaseService extends SupabaseDataAccessService {
   private async doConfirmArrivalItem(itemId: number, productId: number | null, receivedQty: number, surplusAccepted = false): Promise<boolean> {
     const { data: arrivalItem } = await this.scopeShopQuery(
       this.sb.from('arrival_items')
-        .select('id, batch_id, batch_product_id, product_id, requested_qty, received_qty, confirmed_qty, status')
+        .select('id, batch_id, batch_product_id, product_id, requested_qty, customer_requested_qty, received_qty, confirmed_qty, status')
     )
       .eq('id', itemId)
       .maybeSingle();
@@ -2534,7 +2551,7 @@ export class DatabaseService extends SupabaseDataAccessService {
     const previousConfirmedQty = Number((arrivalItem as any).confirmed_qty || 0);
     const previousStatus = ((arrivalItem as any).status || 'pending') as string;
     const targetProductId = (arrivalItem as any).product_id ?? productId ?? null;
-    const stockDelta = normalizedReceivedQty - previousConfirmedQty;
+    const stockDelta = arrivalItem.customer_requested_qty == null ? normalizedReceivedQty - previousConfirmedQty : 0;
 
     const { error: aiErr } = await this.scopeShopQuery(this.sb.from('arrival_items').update({ received_qty: normalizedReceivedQty, confirmed_qty: normalizedReceivedQty, status: 'confirmed' }))
       .eq('id', itemId);
@@ -2753,7 +2770,7 @@ export class DatabaseService extends SupabaseDataAccessService {
   }
 
   private async doUnconfirmArrivalItem(arrivalItemId: number): Promise<boolean> {
-    const { data: ai } = await this.scopeShopQuery(this.sb.from('arrival_items').select('id, batch_id, batch_product_id, product_id, received_qty, confirmed_qty, status'))
+    const { data: ai } = await this.scopeShopQuery(this.sb.from('arrival_items').select('id, batch_id, batch_product_id, product_id, customer_requested_qty, received_qty, confirmed_qty, status'))
       .eq('id', arrivalItemId)
       .maybeSingle();
     if (!ai) return false;
@@ -2763,7 +2780,8 @@ export class DatabaseService extends SupabaseDataAccessService {
     const batchId = (ai as any).batch_id ?? null;
     const batchProductId = (ai as any).batch_product_id ?? null;
     const productId = (ai as any).product_id ?? null;
-    const stockContribution = previousConfirmedQty;
+    if (ai.customer_requested_qty != null && previousStatus === 'sent_to_shipping') return false;
+    const stockContribution = ai.customer_requested_qty == null ? previousConfirmedQty : 0;
 
     if (previousStatus === 'sent_to_shipping' && batchId && productId) {
       const { error: shippingFeesErr } = await this.scopeShopQuery(this.sb.from('shipping_fees').delete())

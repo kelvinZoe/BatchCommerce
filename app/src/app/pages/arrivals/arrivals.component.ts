@@ -1043,12 +1043,15 @@ export class ArrivalsComponent implements OnInit, OnDestroy {
 
       // Defer server confirmation until after surplus / deficit decisions are completed.
       this.movingIds.delete(item.id);
-      if (received > ordered) {
+      if (item.customerRequestedQuantity != null && received < item.customerRequestedQuantity) {
+        this.pendingConfirmItem = item;
+        this.openDamageAllocationModal(item, received);
+      } else if (received > ordered) {
         this.pendingConfirmItem = item;
         this.deficitExpected = expectedForModal;
         const surplus = received - ordered;
         this.openDeficitModal(item, surplus, 'surplus', ordered, received);
-      } else if (deficit > 0) {
+      } else if (item.customerRequestedQuantity == null && deficit > 0) {
         this.pendingConfirmItem = item;
         this.openDamageAllocationModal(item, received);
       } else {
@@ -1262,7 +1265,8 @@ export class ArrivalsComponent implements OnInit, OnDestroy {
     const totalReceived = this.allocationReceivedQty || 0;
     
     // Total adjusted must equal received quantity
-    return totalAdjusted === totalReceived && totalReceived > 0;
+    return totalAdjusted === totalReceived &&
+      (totalReceived > 0 || this.damageAllocationItem?.customerRequestedQuantity != null);
   }
 
   /**
@@ -1324,7 +1328,7 @@ export class ArrivalsComponent implements OnInit, OnDestroy {
         this.dbService.createDamagedItem({
           arrivalItemId: item.id,
           productId: item.productId || null,
-          expectedQuantity: item.requestedQuantity || item.orderedQuantity || 0,
+          expectedQuantity: item.customerRequestedQuantity ?? (item.requestedQuantity || item.orderedQuantity || 0),
           damagedQuantity: totalDamaged,
           notes: `${this.allocationReason} - Damage allocated across ${allocations.length} clients`,
           batchName: item.batchName
@@ -1475,7 +1479,7 @@ export class ArrivalsComponent implements OnInit, OnDestroy {
   private buildConfirmedActions(item: ArrivalItem): ActionOption[] {
     const actions: ActionOption[] = [];
 
-    if (item.id != null && (
+    if (item.id != null && !(item.sentToShipping && item.customerRequestedQuantity != null) && (
       this.authService.canPerformArrivalsOperation('canConfirmReceivedItems')
       || (item.sentToShipping && this.authService.canPerformArrivalsOperation('canReverseToArrivals'))
     )) {
