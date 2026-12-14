@@ -14,6 +14,20 @@ function compact(sql) {
   return sql.replace(/\s+/g, ' ').trim();
 }
 
+test('Orders opens WhatsApp with native links without logging receipt data', () => {
+  const orders = read('app/src/app/pages/orders/orders.component.ts');
+  assert.match(orders, /\[href\]="link\.url"\s+target="_blank" rel="noopener noreferrer"/);
+  assert.match(orders, /\[href\]="whatsappProductSummaryUrl"/);
+  assert.doesNotMatch(orders, /window\.open|WhatsApp receipt URL/);
+});
+
+test('production build generates the registered Angular service worker', () => {
+  const angular = JSON.parse(read('app/angular.json'));
+  const build = angular.projects['batch-commerce'].architect.build;
+  assert.equal(build.configurations.production.serviceWorker, 'ngsw-config.json');
+  assert.match(read('app/src/main.ts'), /provideServiceWorker\('ngsw-worker\.js'/);
+});
+
 function assertIncludesAll(source, values, label) {
   for (const value of values) {
     assert.match(source, new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), `${label} should include ${value}`);

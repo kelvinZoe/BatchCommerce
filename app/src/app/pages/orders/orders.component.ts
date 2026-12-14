@@ -552,10 +552,19 @@ import {
                 <span class="material-icons">{{ copySuccess ? 'check' : 'content_copy' }}</span>
                 {{ copySuccess ? 'Copied!' : 'Copy' }}
               </button>
-              <button class="ord-btn ord-btn-whatsapp" (click)="sendWhatsappReceipt()">
-                <span class="material-icons">chat</span>
-                WhatsApp
-              </button>
+              <ng-container *ngIf="!orderViewLoading || savedOrderReceipt">
+                <ng-container *ngIf="whatsappReceiptLink as link">
+                  <a class="ord-btn ord-btn-whatsapp" [href]="link.url"
+                     target="_blank" rel="noopener noreferrer"
+                     [attr.aria-describedby]="link.usesUsername ? 'ord-whatsapp-copy-hint' : null">
+                    <span class="material-icons">chat</span>
+                    WhatsApp
+                  </a>
+                  <small id="ord-whatsapp-copy-hint" *ngIf="link.usesUsername">
+                    Use Copy first, then paste the receipt into the WhatsApp chat.
+                  </small>
+                </ng-container>
+              </ng-container>
             </ng-container>
             <button *ngIf="viewingOrder && !savedOrderReceipt && canAddItemsToViewingOrder" class="ord-btn ord-btn-secondary"
                     (click)="startAddItemsToOrder()">
@@ -665,10 +674,11 @@ import {
             <span class="material-icons">{{ summaryCopySuccess ? 'check' : 'content_copy' }}</span>
             {{ summaryCopySuccess ? 'Copied!' : 'Copy' }}
           </button>
-          <button class="ord-btn ord-btn-whatsapp" (click)="whatsappProductSummary()">
+          <a class="ord-btn ord-btn-whatsapp" [href]="whatsappProductSummaryUrl"
+             target="_blank" rel="noopener noreferrer">
             <span class="material-icons">chat</span>
             WhatsApp
-          </button>
+          </a>
         </div>
       </div>
     </div>
@@ -839,7 +849,7 @@ import {
     .ord-receipt-copy-note { text-align: center; font-size: 11px; color: #94a3b8; }
     .ord-receipt-merged-badge { display: flex; align-items: center; gap: 5px; justify-content: center; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; margin-bottom: 10px; font-family: inherit; }
     .ord-receipt-updated-badge { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
-    .ord-btn-whatsapp { background: #25d366; color: #fff; }
+    .ord-btn-whatsapp { background: #25d366; color: #fff; text-decoration: none; }
     .ord-btn-whatsapp:hover:not(:disabled) { background: #1ebe5d; }
     .ord-btn-secondary { background: var(--primary-color, #6366f1); color: #fff; }
     .ord-btn-secondary:hover:not(:disabled) { filter: brightness(1.12); }
@@ -1940,14 +1950,17 @@ export class OrdersComponent implements OnInit {
       : `${normalized.slice(0, maxLength - 1).trimEnd()}…`;
   }
 
-  copyReceipt() {
-    navigator.clipboard.writeText(this.buildReceiptText()).then(() => {
+  async copyReceipt() {
+    try {
+      await navigator.clipboard.writeText(this.buildReceiptText());
       this.copySuccess = true;
       setTimeout(() => this.copySuccess = false, 2200);
-    });
+    } catch {
+      alert('Could not copy the receipt. Check your browser’s clipboard permissions and try again.');
+    }
   }
 
-  sendWhatsappReceipt() {
+  get whatsappReceiptLink() {
     const rawPhone = this.savedOrderReceipt
       ? this.savedOrderReceipt.clientPhone || ''
       : this.viewingOrder?.clientPhone || '';
@@ -1963,15 +1976,7 @@ export class OrdersComponent implements OnInit {
       link = this.whatsappLinks.buildChatLink(rawPhone, username, message);
     }
 
-    console.log('[Orders] WhatsApp receipt URL:', link.url);
-    console.log('[Orders] WhatsApp receipt URL length:', link.url.length);
-    window.open(link.url, '_blank');
-
-    if (link.usesUsername) {
-      navigator.clipboard.writeText(message).then(() => {
-        alert('The receipt has been copied. Paste it into the WhatsApp username chat.');
-      });
-    }
+    return link;
   }
 
   // ────────────────────────────────────────────────────
@@ -2026,16 +2031,19 @@ export class OrdersComponent implements OnInit {
     ].join('\n');
   }
 
-  copyProductSummary() {
-    navigator.clipboard.writeText(this.buildSummaryText()).then(() => {
+  async copyProductSummary() {
+    try {
+      await navigator.clipboard.writeText(this.buildSummaryText());
       this.summaryCopySuccess = true;
       setTimeout(() => this.summaryCopySuccess = false, 2200);
-    });
+    } catch {
+      alert('Could not copy the summary. Check your browser’s clipboard permissions and try again.');
+    }
   }
 
-  whatsappProductSummary() {
+  get whatsappProductSummaryUrl() {
     const text = encodeURIComponent(this.buildSummaryText());
-    window.open(`https://wa.me/?text=${text}`, '_blank');
+    return `https://wa.me/?text=${text}`;
   }
   // ────────────────────────────────────────────────────
   saveNewClient() {

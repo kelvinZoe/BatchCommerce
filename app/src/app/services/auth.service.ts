@@ -110,13 +110,17 @@ export class AuthService {
     // Only listen for auth state changes if Supabase is already initialized
     // (it won't be on first launch before shop setup)
     if (this.supa.isReady) {
-      this.sb.auth.onAuthStateChange(async (event, session) => {
+      let restoreTimer: ReturnType<typeof setTimeout> | undefined;
+      this.sb.auth.onAuthStateChange((event, session) => {
         if (event === 'SIGNED_OUT' || !session) {
+          clearTimeout(restoreTimer);
           this.clearSession();
-        } else if (event === 'SIGNED_IN') {
-          void this.restoreSessionFromSupabase(this.restoredAuthUserId !== session.user.id);
-        } else if (event === 'TOKEN_REFRESHED') {
-          void this.restoreSessionFromSupabase();
+        } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+          clearTimeout(restoreTimer);
+          // Supabase can still hold its auth lock while emitting the event.
+          restoreTimer = setTimeout(() => {
+            void this.restoreSessionFromSupabase(this.restoredAuthUserId !== session.user.id);
+          }, 0);
         }
       });
     }
@@ -870,7 +874,7 @@ export class AuthService {
   /** Call after shop setup completes to attach the auth listener */
   initAuthListener(): void {
     if (this.supa.isReady) {
-      this.sb.auth.onAuthStateChange(async (event, session) => {
+      this.sb.auth.onAuthStateChange((event, session) => {
         if (event === 'SIGNED_OUT' || !session) {
           this.clearSession();
         }
