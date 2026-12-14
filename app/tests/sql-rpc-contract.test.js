@@ -14,6 +14,16 @@ function compact(sql) {
   return sql.replace(/\s+/g, ' ').trim();
 }
 
+test('buying list routes existing products through Qty Ordered and confirms extras before saving', () => {
+  const page = read('app/src/app/pages/buying-list/buying-list.component.ts');
+  const sql = read('supabase/migrations/20261214143000_buying_list_supplier_overorders.sql');
+  assert.match(page, /getBuyingListProductIds\(batchId\)/);
+  assert.match(page, /!listed\.has\(product\.id\)/);
+  assert.match(page, /confirmSupplierOverorder\(item, draft\.orderedQuantity, item\.requestedQuantity\)/);
+  assert.match(sql, /ON CONFLICT \(batch_id, batch_product_id\) DO NOTHING/);
+  assert.match(sql, /NEW\.requested_qty > b\.requested_qty/);
+});
+
 test('order reads map the saved customer ID to the edit form client ID', () => {
   const service = read('app/src/app/services/order-data.service.ts');
   const orders = read('app/src/app/pages/orders/orders.component.ts');

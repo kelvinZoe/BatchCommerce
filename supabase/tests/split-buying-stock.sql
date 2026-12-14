@@ -15,10 +15,17 @@ BEGIN
   WHERE shop_id=s AND name='[BC QA v1] Open Orders' RETURNING id INTO STRICT b;
   SELECT id, product_id INTO STRICT bp,p FROM batch_products WHERE batch_id=b ORDER BY id LIMIT 1;
   SELECT stock INTO STRICT initial FROM products WHERE id=p;
-  INSERT INTO buying_list(shop_id,batch_id,batch_product_id,product_id,requested_qty) VALUES(s,b,bp,p,3);
-  PERFORM add_buying_list_stock(s,b,p,5);
-  IF NOT EXISTS(SELECT 1 FROM buying_list WHERE batch_product_id=bp AND requested_qty=8 AND stock_requested_qty=5)
-    THEN RAISE EXCEPTION 'Buying split wrong'; END IF;
+  INSERT INTO buying_list(shop_id,batch_id,batch_product_id,product_id,requested_qty,ordered_qty)
+  VALUES(s,b,bp,p,3,8);
+  BEGIN
+    PERFORM add_buying_list_stock(s,b,p,5);
+    RAISE EXCEPTION 'Expected duplicate stock addition to be rejected' USING ERRCODE='P0002';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'This product is already on the buying list.%' THEN RAISE; END IF;
+  END;
+  IF NOT EXISTS(SELECT 1 FROM buying_list WHERE batch_product_id=bp AND requested_qty=3
+                 AND ordered_qty=8 AND stock_requested_qty=0)
+    THEN RAISE EXCEPTION 'Order changed customer demand'; END IF;
   INSERT INTO arrival_items(shop_id,batch_id,batch_product_id,product_id,requested_qty) VALUES(s,b,bp,p,8) RETURNING id INTO a;
   IF (SELECT customer_requested_qty FROM arrival_items WHERE id=a) IS DISTINCT FROM 3
     THEN RAISE EXCEPTION 'Customer demand snapshot wrong'; END IF;

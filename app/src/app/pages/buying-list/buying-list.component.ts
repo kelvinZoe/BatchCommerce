@@ -203,10 +203,16 @@ import { BatchProduct, BuyingListItem, BuyingStatus, OrderBatch, Product } from 
                 <option *ngFor="let bp of batchProducts" [ngValue]="bp.id">{{ bp.productName || 'Product' }}</option>
               </select>
               <ng-template #stockProductPicker>
-                <select class="bl-input" [(ngModel)]="formData.productId" aria-label="Product">
+                <select class="bl-input" [(ngModel)]="formData.productId" aria-label="Product"
+                        [disabled]="loadingStockProducts || !stockProducts.length">
                   <option [ngValue]="undefined" disabled>Select product</option>
-                  <option *ngFor="let product of products" [ngValue]="product.id">{{ product.name }}</option>
+                  <option *ngFor="let product of stockProducts" [ngValue]="product.id">{{ product.name }}</option>
                 </select>
+                <p class="bl-detail-note" *ngIf="loadingStockProducts">Checking the batch’s buying list…</p>
+                <p class="bl-detail-note" *ngIf="stockProductsError">{{ stockProductsError }}</p>
+                <p class="bl-detail-note" *ngIf="!loadingStockProducts && !stockProductsError && !stockProducts.length">
+                  No unlisted products. Use Qty Ordered to buy extra units of an item already on this list.
+                </p>
               </ng-template>
             </div>
             <div class="bl-form-row">
@@ -219,11 +225,11 @@ import { BatchProduct, BuyingListItem, BuyingStatus, OrderBatch, Product } from 
                 <input class="bl-input" type="number" [(ngModel)]="formData.orderedQuantity" min="0" />
               </div>
             </div>
-            <p class="bl-detail-note" *ngIf="!editingItem">Adds units to buy for the shop. Customer orders stay unchanged.</p>
+            <p class="bl-detail-note" *ngIf="!editingItem">For products not on this batch’s buying list. Stock increases only after receipt is confirmed.</p>
           </div>
           <div class="bl-modal-footer">
             <button class="bl-btn bl-btn-ghost" (click)="closeModal()">Cancel</button>
-            <button class="bl-btn bl-btn-primary" (click)="saveItem()" [disabled]="saving">
+            <button class="bl-btn bl-btn-primary" (click)="saveItem()" [disabled]="saving || (!editingItem && (loadingStockProducts || !formData.productId))">
               <span class="bl-spinner" *ngIf="saving"></span>
               {{ saving ? 'Saving…' : editingItem ? 'Update Item' : 'Add for Stock' }}
             </button>
@@ -758,6 +764,9 @@ export class BuyingListComponent implements OnInit, OnDestroy {
     status: 'pending',
     source: 'shop'
   };
+  stockProducts: Product[] = [];
+  loadingStockProducts = false;
+  stockProductsError = '';
 
   constructor(
     private dbService: DatabaseService,
@@ -1059,6 +1068,10 @@ export class BuyingListComponent implements OnInit, OnDestroy {
         this.syncFormBatchProduct(this.formData.batchProductId);
       }
     } else {
+      const batchId = this.selectedBatch.id;
+      this.stockProducts = [];
+      this.stockProductsError = '';
+      this.loadingStockProducts = true;
       this.formData = {
         batchId: this.selectedBatch.id,
         productName: '',
@@ -1067,6 +1080,23 @@ export class BuyingListComponent implements OnInit, OnDestroy {
         status: 'pending',
         source: 'shop'
       };
+      const form = this.formData;
+      forkJoin({
+        products: this.dbService.getProducts(),
+        listedIds: this.dbService.getBuyingListProductIds(batchId)
+      }).subscribe({
+        next: ({ products, listedIds }) => {
+          if (this.formData !== form) return;
+          const listed = new Set(listedIds);
+          this.stockProducts = products.filter(product => product.id && !listed.has(product.id));
+          this.loadingStockProducts = false;
+        },
+        error: () => {
+          if (this.formData !== form) return;
+          this.loadingStockProducts = false;
+          this.stockProductsError = 'Could not check the buying list. Close and reopen to try again.';
+        }
+      });
     }
     this.showModal = true;
   }
@@ -1169,6 +1199,7 @@ export class BuyingListComponent implements OnInit, OnDestroy {
     if (!item.id || !this.isItemDirty(item) || !this.canSaveItem(item) || this.isRowSaving(item)) return;
     const draft = this.getItemDraft(item);
     if (!draft) return;
+    if (!this.confirmSupplierOverorder(item, draft.orderedQuantity, item.requestedQuantity)) return;
 
     const updated: BuyingListItem = {
       ...item,
@@ -1194,6 +1225,16 @@ export class BuyingListComponent implements OnInit, OnDestroy {
         this.rowSavingIds.delete(item.id!);
       }
     });
+  }
+
+  private confirmSupplierOverorder(item: BuyingListItem, ordered: number, requested: number): boolean {
+    const extra = ordered - requested;
+    if (extra <= 0 || ordered === Number(item.orderedQuantity ?? item.orderedQty ?? 0) &&
+      requested === item.requestedQuantity) return true;
+    return confirm(
+      `You’re ordering ${extra} extra unit${extra === 1 ? '' : 's'} of ${item.productName} for shop stock. ` +
+      'Only units actually received and confirmed beyond customer demand will enter stock. Save this quantity?'
+    );
   }
 
   isArrivalSelectable(item: BuyingListItem): boolean {
@@ -1491,6 +1532,8 @@ export class BuyingListComponent implements OnInit, OnDestroy {
     if (this.formData.orderedQuantity == null) {
       this.formData.orderedQuantity = this.formData.requestedQuantity;
     }
+    if (this.editingItem && !this.confirmSupplierOverorder(this.editingItem,
+      this.formData.orderedQuantity, this.formData.requestedQuantity)) return;
 
     const payload: BuyingListItem = {
       ...this.formData,

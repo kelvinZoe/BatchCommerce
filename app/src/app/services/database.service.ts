@@ -1460,6 +1460,22 @@ export class DatabaseService extends SupabaseDataAccessService {
     ).pipe(map(({ data }) => (data || []).map((r: any) => this.mapBuyingListRow(r))));
   }
 
+  getBuyingListProductIds(batchId: number): Observable<number[]> {
+    return from((async () => {
+      const ids: number[] = [];
+      const pageSize = 500;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await this.scopeTable('buying_list')
+          .select('product_id').eq('batch_id', batchId).order('id')
+          .range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        const rows: Array<{ product_id: number | string | null }> = data || [];
+        ids.push(...rows.map(row => Number(row.product_id)));
+        if (rows.length < pageSize) return ids;
+      }
+    })());
+  }
+
   getBuyingListItemsByBatchPage(
     batchId: number,
     page: number,
