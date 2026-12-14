@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const bodyParser = require('body-parser');
 const { createClient } = require('@supabase/supabase-js');
+const { randomBytes } = require('node:crypto');
 
 // Note: Using native Node.js fetch (available in Node 18+)
 // No need to import fetch - it's global
@@ -690,10 +691,110 @@ async function requireAdminAuth(req, res, next) {
   if (error || !data?.user?.id) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
+  if (data.user.app_metadata?.must_change_password === true && req.path !== '/account/replace-temporary-password') {
+    return res.status(403).json({ error: 'Change your temporary password first.' });
+  }
 
   req.authUserId = data.user.id;
+  req.authAccount = data.user;
   next();
 }
+
+app.post('/admin/reset-user-password', requireAdminAuth, async (req, res) => {
+  try {
+    const { shopId, userId } = req.body || {};
+    if (typeof shopId !== 'string' || !/^[0-9a-f-]{36}$/i.test(shopId) ||
+        !Number.isSafeInteger(userId) || userId < 1) {
+      return res.status(400).json({ error: 'Select a valid shop and team member.' });
+    }
+    const { data: caller, error: callerError } = await supa.from('shop_memberships')
+      .select('is_owner, app_user_id, roles(name, is_system, shop_id), shops!inner(is_active)')
+      .eq('shop_id', shopId).eq('auth_user_id', req.authUserId)
+      .eq('membership_status', 'active').eq('is_active', true).eq('shops.is_active', true).maybeSingle();
+    const { data: actor, error: actorError } = await supa.from('app_users')
+      .select('id').eq('auth_id', req.authUserId).eq('is_active', true).maybeSingle();
+    const callerRole = caller?.roles;
+    if (callerError || actorError || !caller || !actor || actor.id !== caller.app_user_id ||
+        !(caller.is_owner || (callerRole?.shop_id === shopId && callerRole.is_system &&
+          String(callerRole.name).toLowerCase() === 'admin'))) {
+      return res.status(403).json({ error: 'Only an active shop owner or system admin can reset staff passwords.' });
+    }
+
+    const { data: target, error: targetError } = await supa.from('app_users')
+      .select('auth_id').eq('id', userId).maybeSingle();
+    if (targetError || !target?.auth_id || target.auth_id === req.authUserId) {
+      return res.status(403).json({ error: 'This account is not eligible for a shop password reset.' });
+    }
+    const { data: memberships, error: membershipError } = await supa.from('shop_memberships')
+      .select('shop_id, is_owner, app_user_id, roles(name, shop_id)').eq('auth_user_id', target.auth_id).limit(2);
+    const member = memberships?.[0];
+    if (membershipError || memberships?.length !== 1 || member.shop_id !== shopId ||
+        member.app_user_id !== userId || member.is_owner || member.roles?.shop_id !== shopId ||
+        String(member.roles.name).toLowerCase() === 'admin') {
+      return res.status(403).json({ error: 'This action is only available for non-admin staff accounts linked to this shop alone.' });
+    }
+    const { data: platformAdmin, error: platformError } = await supa.rpc('is_platform_admin', { p_user_id: target.auth_id });
+    if (platformError || platformAdmin) return res.status(403).json({ error: 'This account is not eligible for a shop password reset.' });
+
+    const { error: auditError } = await supa.from('audit_log').insert({
+      shop_id: shopId, actor_user_id: actor.id, action: 'password_reset_requested',
+      entity_table: 'app_users', entity_id: userId, entity_uuid: target.auth_id
+    });
+    if (auditError) return res.status(500).json({ error: 'Could not record the reset request. No password was changed.' });
+
+    const temporaryPassword = `Aa1!${randomBytes(18).toString('base64url')}`;
+    const { error } = await supa.auth.admin.updateUserById(target.auth_id, {
+      password: temporaryPassword, app_metadata: { must_change_password: true }
+    });
+    if (error) return res.status(502).json({ error: 'Auth could not reset the password.' });
+
+    const { error: completionError } = await supa.from('audit_log').insert({
+      shop_id: shopId, actor_user_id: actor.id, action: 'password_reset_completed',
+      entity_table: 'app_users', entity_id: userId, entity_uuid: target.auth_id
+    });
+    if (completionError) console.error('Could not record password reset completion', { shopId, userId });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ temporaryPassword });
+  } catch {
+    return res.status(500).json({ error: 'Could not complete the password reset.' });
+  }
+});
+
+app.post('/account/replace-temporary-password', requireAdminAuth, async (req, res) => {
+  try {
+    const { password, temporaryPassword } = req.body || {};
+    if (req.authAccount.app_metadata?.must_change_password !== true) {
+      return res.status(403).json({ error: 'This account does not have a temporary password.' });
+    }
+    if (typeof password !== 'string' || password.trim().length < 12 || password.length > 72 ||
+        /^Aa1![A-Za-z0-9_-]{24}$/.test(password)) {
+      return res.status(400).json({ error: 'Choose a new password of 12 to 72 characters, not a temporary password.' });
+    }
+    if (typeof temporaryPassword !== 'string' || !/^Aa1![A-Za-z0-9_-]{24}$/.test(temporaryPassword)) {
+      return res.status(400).json({ error: 'Enter the temporary password from your shop admin.' });
+    }
+    const isolatedAuth = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+    });
+    const account = req.authAccount;
+    const identity = account.email ? { email: account.email } : { phone: account.phone };
+    const { data: proof, error: proofError } = await isolatedAuth.auth.signInWithPassword({
+      ...identity, password: temporaryPassword
+    });
+    if (proofError || proof?.user?.id !== req.authUserId || !proof.session?.access_token) {
+      return res.status(400).json({ error: 'The temporary password is not valid.' });
+    }
+    const { error } = await supa.auth.admin.updateUserById(req.authUserId, {
+      password, app_metadata: { must_change_password: false }
+    });
+    if (error) return res.status(400).json({ error: 'Could not set the new password. Check the password requirements and try again.' });
+    const { error: signOutError } = await supa.auth.admin.signOut(proof.session.access_token, 'global');
+    if (signOutError) console.warn('Could not revoke previous sessions after password replacement', { userId: req.authUserId });
+    return res.json({ success: true });
+  } catch {
+    return res.status(500).json({ error: 'Could not set the new password.' });
+  }
+});
 
 app.post('/admin/create-user', requireAdminAuth, async (req, res) => {
   try {

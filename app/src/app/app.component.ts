@@ -597,7 +597,7 @@ export class AppComponent {
 
   get isAuthScreenRoute(): boolean {
     const route = this.router.url.split('?')[0];
-    return route === '/setup' || route === '/login' || route === '/verify-phone';
+    return route === '/setup' || route === '/login' || route === '/verify-phone' || route === '/reset-password';
   }
 
   get isPlatformAdminRoute(): boolean {

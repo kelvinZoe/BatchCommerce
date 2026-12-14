@@ -317,10 +317,10 @@ import { User, Role } from '../../models';
               </div>
             </div>
             <div class="u-form-row">
-              <div class="u-form-group">
-                <label class="u-label">{{ editingUser ? 'New Password (leave blank to keep)' : 'Password *' }}</label>
+              <div class="u-form-group" *ngIf="!editingUser">
+                <label class="u-label">Password *</label>
                 <input class="u-input" type="password" [(ngModel)]="formData.password"
-                       [placeholder]="editingUser ? '••••••••' : 'Enter password'" />
+                       autocomplete="new-password" placeholder="Enter password" />
               </div>
               <div class="u-form-group">
                 <label class="u-label">Phone</label>
@@ -328,6 +328,18 @@ import { User, Role } from '../../models';
                 <span class="u-field-hint">Optional. Used for contact and delivery coordination.</span>
               </div>
             </div>
+            <section *ngIf="canResetStaffPassword" class="u-access-note">
+              <div class="u-access-note-title">Password reset</div>
+              <p class="u-access-note-copy">Create a temporary password without sending email or changing the sign-in ID.</p>
+              <button *ngIf="!temporaryPassword" class="u-btn u-btn-ghost" type="button"
+                      [disabled]="saving || resettingPassword" (click)="resetStaffPassword()">
+                {{ resettingPassword ? 'Resetting…' : 'Reset password' }}
+              </button>
+              <ng-container *ngIf="temporaryPassword">
+                <p class="u-access-note-copy">Share this temporary password privately. It won’t be shown again after you close this window.</p>
+                <input class="u-input" type="text" aria-label="Temporary password" [value]="temporaryPassword" readonly />
+              </ng-container>
+            </section>
             <div class="u-form-row">
               <div class="u-form-group">
                 <label class="u-label">Role <span class="u-req">*</span></label>
@@ -352,8 +364,8 @@ import { User, Role } from '../../models';
           </div>
 
           <div class="u-modal-footer">
-            <button class="u-btn u-btn-ghost" (click)="closeModal()" [disabled]="saving">Cancel</button>
-            <button class="u-btn u-btn-primary" (click)="saveUser()" [disabled]="saving">
+            <button class="u-btn u-btn-ghost" (click)="closeModal()" [disabled]="saving || resettingPassword">{{ temporaryPassword ? 'Done' : 'Cancel' }}</button>
+            <button *ngIf="!temporaryPassword" class="u-btn u-btn-primary" (click)="saveUser()" [disabled]="saving || resettingPassword">
               <span *ngIf="saving" class="u-spinner"></span>
               {{ saving ? 'Saving…' : (editingUser ? 'Update User' : 'Add User') }}
             </button>
@@ -860,6 +872,8 @@ export class UsersComponent implements OnInit {
     roleId: 0,
     isActive: true
   };
+  temporaryPassword = '';
+  resettingPassword = false;
 
   constructor(public authService: AuthService, public shopConfig: ShopConfigService) {}
 
@@ -877,6 +891,12 @@ export class UsersComponent implements OnInit {
 
   get isEditingSelf(): boolean {
     return this.isSelf(this.editingUser);
+  }
+
+  get canResetStaffPassword(): boolean {
+    return !!this.editingUser && !this.isEditingSelf &&
+      this.editingUser.roleName?.toLowerCase() !== 'admin' &&
+      (this.authService.isAdmin || this.authService.currentUser?.isShopOwner === true);
   }
 
   get modalSubtitle(): string {
@@ -971,11 +991,31 @@ export class UsersComponent implements OnInit {
   }
 
   closeModal() {
-    if (this.saving) return;
+    if (this.saving || this.resettingPassword) return;
+    this.temporaryPassword = '';
     this.showModal = false;
     this.editingUser = null;
     this.errorMessage = ''; // Clear error when closing
     this.resetAvailabilityState();
+  }
+
+  resetStaffPassword() {
+    const user = this.editingUser;
+    if (!user?.id || !this.canResetStaffPassword || this.saving ||
+        this.resettingPassword || this.temporaryPassword) return;
+    if (!confirm(`Reset the password for ${user.fullName}? Their current password will stop working.`)) return;
+    this.errorMessage = '';
+    this.resettingPassword = true;
+    this.authService.resetStaffPassword(user.id).subscribe({
+      next: password => {
+        this.temporaryPassword = password;
+        this.resettingPassword = false;
+      },
+      error: error => {
+        this.errorMessage = error?.message || 'Could not reset the password.';
+        this.resettingPassword = false;
+      }
+    });
   }
 
   private resetAvailabilityState() {
@@ -1088,6 +1128,7 @@ export class UsersComponent implements OnInit {
   }
 
   private submitUserForm() {
+    if (this.resettingPassword || this.temporaryPassword) return;
     this.saving = true;
     if (this.editingUser) {
       this.formData.id = this.editingUser.id;
@@ -1095,9 +1136,7 @@ export class UsersComponent implements OnInit {
         this.formData.roleId = this.authService.currentUser.roleId;
         this.formData.isActive = true;
       }
-      if (!this.formData.password?.trim()) {
-        delete this.formData.password;
-      }
+      delete this.formData.password;
       this.authService.updateUser(this.formData).subscribe({
         next: () => {
           this.saving = false;

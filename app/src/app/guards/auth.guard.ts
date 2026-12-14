@@ -33,6 +33,8 @@ export const authGuard: CanActivateFn = async () => {
 
   await auth.ensureSessionLoaded();
 
+  if (auth.currentUser?.mustChangePassword) return router.createUrlTree(['/reset-password']);
+
   if (auth.isLoggedIn) {
     return true;
   }

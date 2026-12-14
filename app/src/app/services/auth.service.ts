@@ -286,6 +286,8 @@ export class AuthService {
     return {
       id: membership.app_user_id ?? undefined,
       authId: authUser.id,
+      mustChangePassword: authUser.app_metadata?.['must_change_password'] === true,
+      isShopOwner: membership.is_owner === true,
       shopId: membership.shop_id,
       membershipId: membership.id,
       username: profile?.username || authUser.user_metadata?.username || authUser.email?.split('@')[0] || 'user',
@@ -915,6 +917,7 @@ export class AuthService {
   }
 
   getDefaultAuthenticatedRoute(): string {
+    if (this.currentUser?.mustChangePassword) return '/reset-password';
     const firstAccessibleItem = [...MAIN_NAV_ITEMS, ...ADMIN_NAV_ITEMS]
       .find(item => this.canView(item.resource));
     return firstAccessibleItem?.route || '/access-denied';
@@ -1651,6 +1654,38 @@ export class AuthService {
 
   updateUser(user: User): Observable<boolean> {
     return from(this.doUpdateUser(user));
+  }
+
+  resetStaffPassword(userId: number): Observable<string> {
+    return from((async () => {
+      const payload = await this.postPasswordAction('/admin/reset-user-password', {
+        shopId: this.requireActiveShopId(), userId
+      });
+      if (typeof payload.temporaryPassword !== 'string' || !payload.temporaryPassword) {
+        throw new Error('No temporary password was returned. Check that the admin service is deployed.');
+      }
+      return payload.temporaryPassword as string;
+    })());
+  }
+
+  async replaceTemporaryPassword(temporaryPassword: string, password: string): Promise<void> {
+    await this.postPasswordAction('/account/replace-temporary-password', { temporaryPassword, password });
+    // Require a fresh sign-in instead of continuing with the temporary session.
+    await this.sb.auth.signOut({ scope: 'local' });
+    this.clearSession();
+  }
+
+  private async postPasswordAction(path: string, body: Record<string, unknown>) {
+    const apiUrl = this.getNormalizedAdminApiUrl();
+    if (!apiUrl) throw new Error('The account service is not configured.');
+    const response = await fetch(`${apiUrl}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: await this.getAdminApiAuthorizationHeader() },
+      body: JSON.stringify(body)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload?.error || 'The account service could not complete the request.');
+    return payload;
   }
 
   private async doUpdateUser(user: User): Promise<boolean> {

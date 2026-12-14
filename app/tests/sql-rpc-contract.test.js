@@ -14,6 +14,23 @@ function compact(sql) {
   return sql.replace(/\s+/g, ' ').trim();
 }
 
+test('admin password reset is separate from profile editing and scoped to eligible staff', () => {
+  const server = read('server/index.js');
+  const users = read('app/src/app/pages/users/users.component.ts');
+  const guard = read('app/src/app/guards/auth.guard.ts');
+  const reset = server.slice(server.indexOf("app.post('/admin/reset-user-password'"),
+    server.indexOf("app.post('/account/replace-temporary-password'"));
+  assert.match(reset, /requireAdminAuth/);
+  assert.match(reset, /memberships\?\.length !== 1 \|\| member.shop_id !== shopId/);
+  assert.match(reset, /member\.is_owner/);
+  assert.match(reset, /rpc\('is_platform_admin'/);
+  assert.match(reset, /updateUserById\(target.auth_id, \{\s*password: temporaryPassword/);
+  assert.match(reset, /Cache-Control', 'no-store'/);
+  assert.match(server, /proof\?\.user\?\.id !== req.authUserId/);
+  assert.match(guard, /mustChangePassword\) return router.createUrlTree\(\['\/reset-password'\]\)/);
+  assert.doesNotMatch(users, /New Password \(leave blank to keep\)/);
+});
+
 test('shipping messages briefly report only the affected customer’s shortage', () => {
   const ledger = read('app/src/app/pages/shipping-ledger/shipping-ledger.component.ts');
   assert.match(ledger, /const shortageQty = Number\(row\.damagedQty \|\| 0\);\s*if \(shortageQty > 0\)/);

@@ -28,6 +28,14 @@ import { firstValueFrom } from 'rxjs';
           </div>
 
           <ng-container *ngIf="!successMessage">
+            <div class="form-group" *ngIf="requiresReplacement">
+              <label for="temporary-password">Temporary password</label>
+              <div class="input-icon">
+                <span class="material-icons">key</span>
+                <input id="temporary-password" type="password" [(ngModel)]="temporaryPassword"
+                       autocomplete="current-password" />
+              </div>
+            </div>
             <div class="form-group">
               <label>New Password</label>
               <div class="input-icon">
@@ -36,7 +44,7 @@ import { firstValueFrom } from 'rxjs';
                   [type]="showPassword ? 'text' : 'password'"
                   [(ngModel)]="password"
                   name="password"
-                  placeholder="At least 6 characters"
+                  [placeholder]="requiresReplacement ? 'At least 12 characters' : 'At least 6 characters'"
                   autocomplete="new-password"
                 />
                 <button type="button" class="toggle-password" (click)="showPassword = !showPassword">
@@ -186,6 +194,8 @@ import { firstValueFrom } from 'rxjs';
   `]
 })
 export class ResetPasswordComponent implements OnInit {
+  temporaryPassword = '';
+  get requiresReplacement(): boolean { return this.authService.currentUser?.mustChangePassword === true; }
   password = '';
   confirmPassword = '';
   showPassword = false;
@@ -196,6 +206,7 @@ export class ResetPasswordComponent implements OnInit {
   constructor(private authService: AuthService, private router: Router) {}
 
   ngOnInit() {
+    void this.authService.ensureSessionLoaded();
     // Supabase puts the token in the URL hash as access_token when coming from reset link.
     // The Supabase client automatically picks it up via detectSessionInUrl.
     // Nothing extra needed here — updateUser() will use the active session.
@@ -212,6 +223,19 @@ export class ResetPasswordComponent implements OnInit {
       return;
     }
     this.loading = true;
+    if (this.requiresReplacement) {
+      try {
+        await this.authService.replaceTemporaryPassword(this.temporaryPassword, this.password);
+        this.temporaryPassword = '';
+        this.password = this.confirmPassword = '';
+        this.successMessage = 'Your password has been updated. Sign in with your new password.';
+      } catch (error: any) {
+        this.errorMessage = error?.message || 'Could not change your temporary password.';
+      } finally {
+        this.loading = false;
+      }
+      return;
+    }
     const result = await firstValueFrom(this.authService.updatePassword(this.password));
     this.loading = false;
     if (result.success) {

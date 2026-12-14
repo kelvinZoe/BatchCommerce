@@ -248,6 +248,8 @@ export interface ArrivalItem {
 // =====================
 
 export interface User {
+  mustChangePassword?: boolean;
+  isShopOwner?: boolean;
   id?: number;
   authId?: string;
   shopId?: string;
