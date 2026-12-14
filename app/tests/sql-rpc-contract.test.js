@@ -14,6 +14,17 @@ function compact(sql) {
   return sql.replace(/\s+/g, ' ').trim();
 }
 
+test('Add User rejects conflicts without attaching an existing account', () => {
+  const server = read('server/index.js');
+  const auth = read('app/src/app/services/auth.service.ts');
+  const route = server.slice(server.indexOf("app.post('/admin/create-user'"), server.indexOf("app.post('/admin/user-availability'"));
+  assert.match(route, /if \(!result\.ok\) return res\.status\(result\.status\)\.json\(result\.body\);\s*const membershipResult/);
+  assert.doesNotMatch(route, /findExistingAppUser|recoveredExistingUser/);
+  assert.match(server, /error: 'phone_exists'/);
+  assert.match(server, /error: 'username_exists'/);
+  assert.match(auth, /Leave Phone blank or enter a different number/);
+});
+
 test('admin password reset is separate from profile editing and scoped to eligible staff', () => {
   const server = read('server/index.js');
   const users = read('app/src/app/pages/users/users.component.ts');

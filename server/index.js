@@ -443,6 +443,13 @@ async function createAuthAndAppUser({
 }) {
   const normalizedEmail = String(email || '').trim().toLowerCase();
   const normalizedPhone = normalizePhoneNumber(phone);
+  const uname = username || (normalizedEmail.includes('@') ? normalizedEmail.split('@')[0] : normalizedPhone || 'user');
+  if (createAppUser) {
+    const { data: existingUser, error: lookupError } = await supa.from('app_users')
+      .select('id').eq('username', uname).maybeSingle();
+    if (lookupError) return { ok: false, status: 503, body: { error: 'Could not check the username. Try again.' } };
+    if (existingUser) return { ok: false, status: 409, body: { error: 'username_exists' } };
+  }
   const authPayload = {
     password,
     user_metadata: { full_name, phone: normalizedPhone, username: username || undefined }
@@ -469,18 +476,18 @@ async function createAuthAndAppUser({
         ok: false,
         status: 409,
         body: {
-          error: 'user_exists',
+          error: 'email_exists',
           detail: 'This email is already registered. Please sign in instead.'
         }
       };
     }
 
-    if (authError.code === 'phone_exists' || authError.message?.toLowerCase().includes('phone')) {
+    if (authError.code === 'phone_exists' || /phone.*(?:exists|already.*registered)/i.test(authError.message || '')) {
       return {
         ok: false,
         status: 409,
         body: {
-          error: 'user_exists',
+          error: 'phone_exists',
           detail: 'This phone number is already registered. Please sign in instead.'
         }
       };
@@ -505,24 +512,6 @@ async function createAuthAndAppUser({
 
   if (!createAppUser) {
     return { ok: true, body: { success: true, authUserId: authId } };
-  }
-
-  const uname = username || (normalizedEmail.includes('@') ? normalizedEmail.split('@')[0] : normalizedPhone || 'user');
-
-  const { data: existingUser } = await supa.from('app_users')
-    .select('id')
-    .eq('username', uname)
-    .single();
-
-  if (existingUser) {
-    return {
-      ok: false,
-      status: 409,
-      body: {
-        error: 'user_exists',
-        detail: `User with username "${uname}" already exists`
-      }
-    };
   }
 
   const { data, error } = await supa.from('app_users').insert({
@@ -620,36 +609,6 @@ async function ensureShopMembership({ shopId, authUserId, appUserId, roleId, isA
     ok: false,
     error: lastError || new Error('Failed to assign the user to this shop')
   };
-}
-
-async function findExistingAppUser({ email, phone, username }) {
-  const normalizedEmail = String(email || '').trim().toLowerCase();
-  const normalizedPhone = normalizePhoneNumber(phone || '');
-  const normalizedUsername = String(username || '').trim();
-
-  const attempts = [
-    normalizedEmail
-      ? () => supa.from('app_users').select('id, auth_id, email, phone, username').eq('email', normalizedEmail).limit(1).maybeSingle()
-      : null,
-    normalizedPhone
-      ? () => supa.from('app_users').select('id, auth_id, email, phone, username').eq('phone', normalizedPhone).limit(1).maybeSingle()
-      : null,
-    normalizedUsername
-      ? () => supa.from('app_users').select('id, auth_id, email, phone, username').eq('username', normalizedUsername).limit(1).maybeSingle()
-      : null
-  ].filter(Boolean);
-
-  for (const run of attempts) {
-    const { data, error } = await run();
-    if (error) {
-      continue;
-    }
-    if (data?.id && data?.auth_id) {
-      return data;
-    }
-  }
-
-  return null;
 }
 
 async function cleanupCreatedUser(authUserId) {
@@ -816,58 +775,8 @@ app.post('/admin/create-user', requireAdminAuth, async (req, res) => {
     }
 
     const result = await createAuthAndAppUser({ email, password, full_name, phone, roleId, autoConfirm, username });
-    if (!result.ok) {
-      const isDuplicate = result.status === 409 || result.body?.error === 'user_exists';
-      if (isDuplicate && shopId) {
-        const existingUser = await findExistingAppUser({ email, phone, username });
-
-        if (existingUser?.id && existingUser?.auth_id) {
-          const { data: existingMembership } = await supa
-            .from('shop_memberships')
-            .select('id')
-            .eq('shop_id', shopId)
-            .eq('auth_user_id', existingUser.auth_id)
-            .limit(1)
-            .maybeSingle();
-
-          if (existingMembership?.id) {
-            return res.status(409).json({
-              error: 'user_exists',
-              detail: 'This user already has access to this shop.'
-            });
-          }
-
-          const membershipResult = await ensureShopMembership({
-            shopId,
-            authUserId: existingUser.auth_id,
-            appUserId: existingUser.id,
-            roleId,
-            isActive: true,
-            membershipStatus: autoConfirm ? 'active' : 'pending_verification',
-            invitedBy: inviterAppUserId
-          });
-
-          if (!membershipResult.ok) {
-            return res.status(500).json({
-              error: 'membership_insert_error',
-              detail: membershipResult.error?.message || 'Failed to assign the existing user to this shop.'
-            });
-          }
-
-          return res.json({
-            success: true,
-            recoveredExistingUser: true,
-            appUserId: existingUser.id,
-            authUserId: existingUser.auth_id,
-            membershipStatus: autoConfirm ? 'active' : 'pending_verification',
-            verificationSent: false,
-            verificationMessage: undefined
-          });
-        }
-      }
-
-      return res.status(result.status).json(result.body);
-    }
+    // Creating a user must never grant access to an existing identity.
+    if (!result.ok) return res.status(result.status).json(result.body);
 
     const membershipResult = await ensureShopMembership({
       shopId,

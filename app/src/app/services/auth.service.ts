@@ -1551,6 +1551,10 @@ export class AuthService {
       throw new Error(this.formatUserCreationError(payload));
     }
 
+    if (payload?.recoveredExistingUser === true) {
+      throw new Error('No new login was created. The server linked an existing account instead; review this shop’s user list before retrying.');
+    }
+
     const authUserId = payload?.authUserId;
     const appUserId = Number(payload?.appUserId || 0);
     if (!authUserId || !appUserId) {
@@ -1573,11 +1577,15 @@ export class AuthService {
     const code = String(error?.code || error?.error || error?.original?.code || '').toLowerCase();
 
     if (code.includes('phone_exists') || msg.includes('phone_exists') || detail.includes('phone_exists')) {
-      return 'This phone number is already registered in the system. Please use a different phone number or update the existing user instead.';
+      return 'This phone number is already used by another account. Leave Phone blank or enter a different number.';
     }
 
     if (code.includes('email_exists') || msg.includes('email_exists') || detail.includes('email_exists')) {
       return 'This email is already registered in the system. Please use a different email or check if the user already exists.';
+    }
+
+    if (code === 'username_exists') {
+      return 'This username is already in use. Choose a different username.';
     }
 
     if (code.includes('user_exists') || msg.includes('user_exists') || detail.includes('already registered')) {
