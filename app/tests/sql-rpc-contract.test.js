@@ -14,6 +14,13 @@ function compact(sql) {
   return sql.replace(/\s+/g, ' ').trim();
 }
 
+test('order reads map the saved customer ID to the edit form client ID', () => {
+  const service = read('app/src/app/services/order-data.service.ts');
+  const orders = read('app/src/app/pages/orders/orders.component.ts');
+  assert.match(service, /mapOrderRow\(row: any\): Order\s*\{[\s\S]*?clientId: Number\(row\.customer_id\)/);
+  assert.match(orders, /openEditOrderModal\(order: Order\)\s*\{[\s\S]*?clientId: order\.clientId/);
+});
+
 test('Orders opens WhatsApp with native links without logging receipt data', () => {
   const orders = read('app/src/app/pages/orders/orders.component.ts');
   assert.match(orders, /\[href\]="link\.url"\s+target="_blank" rel="noopener noreferrer"/);
@@ -740,7 +747,7 @@ test('dashboard page delegates data loading to DashboardDataService', () => {
 
   assertIncludesAll(orderService, [
     "row.refunded ? 'refunded' : (row.payment_status || 'paid')",
-    "data as any).payment_status || 'paid'"
+    'data ? this.mapOrderRow(data) : null'
   ], 'order payment status mapping');
   assert.doesNotMatch(dashboardPage, /closedAt \|\| a\.createdAt/);
 });

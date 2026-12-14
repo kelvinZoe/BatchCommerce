@@ -86,18 +86,7 @@ export class OrderDataService extends SupabaseDataAccessService {
       this.scopeTable('orders')
         .select('*, customers(name, whatsapp_number, whatsapp_username)')
         .eq('id', id).single()
-    ).pipe(map(({ data }) => {
-      if (!data) return null;
-      return {
-        ...toCamel(data),
-        clientName: (data as any).customers?.name,
-        clientPhone: (data as any).customers?.whatsapp_number,
-        clientWhatsappUsername: (data as any).customers?.whatsapp_username,
-        items: [],
-        paymentStatus: ((data as any).refunded ? 'refunded' : ((data as any).payment_status || 'paid')) as PaymentStatus,
-        totalAmount: 0
-      } as unknown as Order;
-    }));
+    ).pipe(map(({ data }) => data ? this.mapOrderRow(data) : null));
   }
 
   getOrderItems(orderId: number): Observable<OrderItem[]> {
@@ -221,6 +210,7 @@ export class OrderDataService extends SupabaseDataAccessService {
   private mapOrderRow(row: any): Order {
     return {
       ...toCamel(row),
+      clientId: Number(row.customer_id),
       clientName: row.customers?.name,
       clientPhone: row.customers?.whatsapp_number,
       clientWhatsappUsername: row.customers?.whatsapp_username,
