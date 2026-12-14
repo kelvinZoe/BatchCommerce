@@ -149,6 +149,14 @@ export interface OrderItem {
   adjustmentHistory?: OrderItemAdjustment[];
 }
 
+export interface DamageCustomerDeduction {
+  orderId: number;
+  clientName: string;
+  originalQuantity: number;
+  adjustedQuantity: number;
+  damagedQuantity: number;
+}
+
 export interface OrderItemAdjustment {
   id?: number;
   orderItemId?: number;

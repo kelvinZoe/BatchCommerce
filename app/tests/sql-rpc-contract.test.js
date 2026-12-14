@@ -14,6 +14,18 @@ function compact(sql) {
   return sql.replace(/\s+/g, ' ').trim();
 }
 
+test('damage details are tenant-scoped and do not guess ambiguous legacy allocations', () => {
+  const page = read('app/src/app/pages/damaged-items/damaged-items.component.ts');
+  const sql = read('supabase/migrations/20261214150000_get_damage_customer_deductions.sql');
+  assert.match(page, /label: 'View deductions'/);
+  assert.match(page, /getDamageCustomerDeductions\(item.id\)/);
+  assert.match(sql, /has_shop_permission\(p_shop_id, 'damaged_items', 'view'\)/);
+  assert.match(sql, /d.shop_id = p_shop_id AND d.id = p_damage_id/);
+  assert.match(sql, /a.damaged_item_id = d.id/);
+  assert.match(sql, /NOT EXISTS \(SELECT 1 FROM exact_rows\)/);
+  assert.match(sql, /WHERE a.damaged_quantity > 0/);
+});
+
 test('buying list routes existing products through Qty Ordered and confirms extras before saving', () => {
   const page = read('app/src/app/pages/buying-list/buying-list.component.ts');
   const sql = read('supabase/migrations/20261214143000_buying_list_supplier_overorders.sql');

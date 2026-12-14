@@ -38,6 +38,7 @@ import {
   StockSale,
   StockSaleItem,
   OrderItemAdjustment,
+  DamageCustomerDeduction,
   PromoCodeRedemptionResult,
   PricingUsage
 } from '../models';
@@ -2644,6 +2645,22 @@ export class DatabaseService extends SupabaseDataAccessService {
   
 
   // Damaged items CRUD
+  getDamageCustomerDeductions(damageId: number): Observable<DamageCustomerDeduction[]> {
+    return from((async () => {
+      const { data, error } = await this.sb.rpc('get_damage_customer_deductions', {
+        p_shop_id: this.requireActiveShopId(), p_damage_id: damageId
+      });
+      if (error) throw error;
+      return (data || []).map((row: Record<string, unknown>) => ({
+        orderId: Number(row['order_id']),
+        clientName: String(row['client_name']),
+        originalQuantity: Number(row['original_quantity']),
+        adjustedQuantity: Number(row['adjusted_quantity']),
+        damagedQuantity: Number(row['damaged_quantity'])
+      }));
+    })());
+  }
+
   getDamagedItems(): Observable<any[]> {
     if (!this.activeShopId) return of([]);
     // Fetch damaged rows with product info, then enrich with origin/batch where possible

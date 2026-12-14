@@ -13,6 +13,8 @@ import {
   TableMetadata
 } from '../../components/table/table.component';
 import { DatabaseService } from '../../services/database.service';
+import { ModalShellComponent } from '../../components/modal-shell/modal-shell.component';
+import { DamageCustomerDeduction } from '../../models';
 
 interface DamagedBatchCard {
   name: string;
@@ -24,7 +26,7 @@ interface DamagedBatchCard {
 @Component({
   selector: 'app-damaged-items',
   standalone: true,
-  imports: [CommonModule, FormsModule, BatchListSectionComponent, BatchSectionFooterDirective, TableComponent],
+  imports: [CommonModule, FormsModule, BatchListSectionComponent, BatchSectionFooterDirective, TableComponent, ModalShellComponent],
   template: `
     <div class="dm-page">
       <div class="dm-page-header">
@@ -101,9 +103,22 @@ interface DamagedBatchCard {
           </app-table>
         </ng-template>
       </div>
+      <app-modal *ngIf="deductionRecord"
+        title="Customer deductions" [subtitle]="deductionRecord.productName || 'Damaged item'"
+        icon="people" size="lg" (closeRequested)="closeDeductions()">
+        <p class="dm-deduction-message" role="status" *ngIf="loadingDeductions">Loading customer deductions…</p>
+        <p class="dm-deduction-message" role="alert" *ngIf="deductionsError">Could not load deductions. Close and reopen to try again.</p>
+        <p class="dm-deduction-message" *ngIf="!loadingDeductions && !deductionsError && !deductions.length">
+          No customer deductions could be linked to this damage record.
+        </p>
+        <app-table *ngIf="deductions.length"
+          [columns]="deductionColumns" [data]="deductions" [showSearchRow]="false">
+        </app-table>
+      </app-modal>
     </div>
   `,
   styles: [`
+    .dm-deduction-message { margin: 0; padding: 14px; border-radius: 10px; background: #f8fafc; color: #475569; }
     .dm-page { max-width: 1400px; }
 
     .dm-page-header {
@@ -231,6 +246,17 @@ export class DamagedItemsComponent implements OnInit {
   productSearchTerm = '';
   batchColumnSearchTerm = '';
   damagedColumns: TableColumn[] = [];
+  deductionRecord: { id: number; productName?: string } | null = null;
+  deductions: DamageCustomerDeduction[] = [];
+  loadingDeductions = false;
+  deductionsError = false;
+  readonly deductionColumns: TableColumn[] = [
+    { key: 'clientName', label: 'Client' },
+    { key: 'orderId', label: 'Order #' },
+    { key: 'originalQuantity', label: 'Ordered' },
+    { key: 'damagedQuantity', label: 'Deducted' },
+    { key: 'adjustedQuantity', label: 'Remaining' }
+  ];
 
   readonly damagedBatchTitleResolver = (batch: DamagedBatchCard) => batch.name === 'unlinked' ? 'Unlinked' : batch.name;
   readonly damagedBatchSubtitleResolver = (batch: DamagedBatchCard) =>
@@ -346,6 +372,7 @@ export class DamagedItemsComponent implements OnInit {
       quantityDisabled: item.origin === 'arrival',
       notesDisabled: item.origin === 'arrival',
       actions: [
+        { id: 'deductions', label: 'View deductions', icon: 'people', color: 'blue' },
         {
           id: 'delete',
           label: 'Delete',
@@ -521,9 +548,35 @@ export class DamagedItemsComponent implements OnInit {
     const target = this.findDamagedItem(event.item?.damageKey);
     if (!target) return;
 
-    if (event.action.id === 'delete') {
+    if (event.action.id === 'deductions') {
+      this.viewDeductions(target);
+    } else if (event.action.id === 'delete') {
       this.remove(target);
     }
+  }
+
+  viewDeductions(item: { id: number; productName?: string }) {
+    const record = this.deductionRecord = { id: item.id, productName: item.productName };
+    this.deductions = [];
+    this.loadingDeductions = true;
+    this.deductionsError = false;
+    this.db.getDamageCustomerDeductions(item.id).subscribe({
+      next: rows => {
+        if (this.deductionRecord !== record) return;
+        this.deductions = rows;
+        this.loadingDeductions = false;
+      },
+      error: () => {
+        if (this.deductionRecord !== record) return;
+        this.deductionsError = true;
+        this.loadingDeductions = false;
+      }
+    });
+  }
+
+  closeDeductions() {
+    this.deductionRecord = null;
+    this.deductions = [];
   }
 
   findDamagedItem(id: number): any | undefined {
