@@ -14,6 +14,13 @@ function compact(sql) {
   return sql.replace(/\s+/g, ' ').trim();
 }
 
+test('shipping messages briefly report only the affected customer’s shortage', () => {
+  const ledger = read('app/src/app/pages/shipping-ledger/shipping-ledger.component.ts');
+  assert.match(ledger, /const shortageQty = Number\(row\.damagedQty \|\| 0\);\s*if \(shortageQty > 0\)/);
+  assert.match(ledger, /short due to a shortage/);
+  assert.equal((ledger.match(/this\.buildLedgerMessage\(row, items\)/g) || []).length, 2);
+});
+
 test('damage details are tenant-scoped and do not guess ambiguous legacy allocations', () => {
   const page = read('app/src/app/pages/damaged-items/damaged-items.component.ts');
   const sql = read('supabase/migrations/20261214150000_get_damage_customer_deductions.sql');

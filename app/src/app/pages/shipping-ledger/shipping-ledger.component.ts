@@ -748,6 +748,10 @@ export class ShippingLedgerComponent implements OnInit, OnDestroy {
       const lineTotal = unit * qty;
       body += `- ${it.productName} x${qty} @ ${unit.toFixed(2)} = ${lineTotal.toFixed(2)}\n`;
     });
+    const shortageQty = Number(row.damagedQty || 0);
+    if (shortageQty > 0) {
+      body += `\nYour order is ${shortageQty} unit${shortageQty === 1 ? '' : 's'} short due to a shortage.\n`;
+    }
     const total = Number(row.totalFee || 0);
     const paid = Number(row.paidAmount || 0);
     const bal = total - paid;
