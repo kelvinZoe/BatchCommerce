@@ -324,11 +324,14 @@ import { firstValueFrom } from 'rxjs';
       </div>
 
       <div class="settings-save-bar">
-        <span>Business profile and preferences are saved together.</span>
-        <button class="btn btn-primary btn-lg save-btn" (click)="saveSettings()" [disabled]="savingSettings">
-          <span *ngIf="savingSettings" class="spinner"></span>
-          <span *ngIf="!savingSettings" class="material-icons">save</span>
-          {{ savingSettings ? 'Saving...' : 'Save Settings' }}
+        <span class="settings-save-note">Business profile and preferences are saved together.</span>
+        <button type="button" class="btn btn-primary btn-lg save-btn"
+                (click)="saveSettings()" [disabled]="savingSettings" [attr.aria-busy]="savingSettings">
+          <span class="save-btn-icon" aria-hidden="true">
+            <span *ngIf="savingSettings; else saveIcon" class="spinner"></span>
+            <ng-template #saveIcon><span class="material-icons">save</span></ng-template>
+          </span>
+          <span aria-live="polite">{{ savingSettings ? 'Saving…' : 'Save Settings' }}</span>
         </button>
       </div>
 
@@ -1109,16 +1112,31 @@ import { firstValueFrom } from 'rxjs';
       backdrop-filter: blur(14px);
     }
 
-    .settings-save-bar span {
+    .settings-save-note {
       color: var(--set-muted);
       font-size: 13px;
       font-weight: 700;
     }
 
     .save-btn {
+      --bs-btn-disabled-bg: var(--primary-color);
+      --bs-btn-disabled-border-color: var(--primary-color);
+      --bs-btn-disabled-color: #fff;
+      --bs-btn-disabled-opacity: 0.85;
       min-width: 170px;
       justify-content: center;
     }
+
+    .save-btn-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      flex: 0 0 20px;
+      color: inherit;
+    }
+
+    .save-btn-icon .material-icons { font-size: 18px; }
 
     .danger-banner {
       display: flex;
@@ -1242,7 +1260,7 @@ import { firstValueFrom } from 'rxjs';
         border-radius: 16px;
       }
 
-      .settings-save-bar span {
+      .settings-save-note {
         display: none;
       }
     }
